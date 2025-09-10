@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>FlappyWeather — Pixel Cat</title>
+  <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
+  <style>
+    :root{--bg:#87CEEB;--ground:#2E8B57;--pipe:#2ca02c;}
+    html,body{height:100%;margin:0;font-family: 'Press Start 2P', monospace;display:flex;align-items:center;justify-content:center;background:linear-gradient(#9fe6ff, #87CEEB);}    
+    #game-wrap{width:420px;background:#000;border-radius:8px;padding:8px;box-shadow:0 8px 24px rgba(0,0,0,0.4);}    
+    canvas{display:block;background:linear-gradient(#9fe6ff 0%, #87CEEB 60%);image-rendering:pixelated;border:6px solid #222;border-radius:6px;}
+    .hud{color:#fff;text-align:center;margin-top:8px;display:flex;justify-content:space-between;align-items:center;font-size:12px}
+    .btn{background:#fff;color:#000;padding:6px 10px;border-radius:6px;text-decoration:none;cursor:pointer}
+    .small{font-size:10px;color:#ddd}
+    /* make canvas crisp on mobile */
+  </style>
+</head>
+<body>
+  <div id="game-wrap">
+    <canvas id="game" width="288" height="512"></canvas>
+    <div class="hud">
+      <div>flappyweather.green.com</div>
+      <div id="score">0</div>
+      <button id="restart" class="btn">RESTART</button>
+    </div>
+    <div class="small">Клик / пробел / тап — чтобы подпрыгнуть. Игра за пиксельного кота. 8‑бит стиль.</div>
+  </div>
+
+<script>
+// --- Config ---
+const cvs = document.getElementById('game');
+const ctx = cvs.getContext('2d');
+const DPR = window.devicePixelRatio || 1;
+// scale for pixelated look while keeping canvas logical size
+cvs.style.width = cvs.width + 'px';
+cvs.style.height = cvs.height + 'px';
+ctx.imageSmoothingEnabled = false;
+
+let W = cvs.width, H = cvs.height;
+
+// Game state
+let frames = 0;
+let score = 0;
+let best = 0;
+let state = 'menu'; // menu | playing | over
+
+// Cat (player)
+const cat = {
+  x: 60,
+  y: H/2,
+  w: 20,
+  h: 14,
+  vy: 0,
+  gravity: 0.45,
+  jump: -8.5,
+  rotation: 0
+};
+
+// Pipes
+const gap = 120;
+const pipeWidth = 52;
+let pipes = [];
+
+function reset(){
+  frames = 0; score = 0; pipes = [];
+  cat.y = H/2; cat.vy = 0; cat.rotation = 0;
+  state = 'menu';
+  document.getElementById('score').innerText = score;
+}
+
+// Simple pixel cat sprite drawn with rectangles
+function drawCat(x,y,w,h,frame){
+  // frame unused but kept for future animation
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(1,1);
+  // body
+  ctx.fillStyle = '#f4b6c2';
+  ctx.fillRect(-w/2, -h/2, w, h);
+  // head (square)
+  ctx.fillStyle = '#f4b6c2';
+  ctx.fillRect(-w/2 - 6, -h/2 - 10, 12, 10);
+  // ears
+  ctx.fillStyle = '#c77';
+  ctx.fillRect(-8, -18, 6, 6);
+  ctx.fillRect(2, -18, 6, 6);
+  // eyes
+  ctx.fillStyle = '#000';
+  ctx.fillRect(-4, -12, 2, 2);
+  ctx.fillRect(2, -12, 2, 2);
+  // tail
+  ctx.fillStyle = '#f4b6c2';
+  ctx.fillRect(w/2 - 2, -2, 6, 4);
+  ctx.restore();
+}
+
+function spawnPipe(){
+  const top = Math.random() * (H - gap - 120) + 40;
+  pipes.push({x: W + 10, top: top, passed: false});
+}
+
+function update(){
+  frames++;
+  if(state === 'playing'){
+    // spawn pipes every ~90 frames
+    if(frames % 90 === 0) spawnPipe();
+
+    // move pipes
+    for(let p of pipes){
+      p.x -= 2.6;
+      // score
+      if(!p.passed && p.x + pipeWidth < cat.x - cat.w/2){ p.passed = true; score++; document.getElementById('score').innerText = score; }
+    }
+    // remove offscreen
+    pipes = pipes.filter(p => p.x > -pipeWidth);
+
+    // cat physics
+    cat.vy += cat.gravity;
+    cat.y += cat.vy;
+    cat.rotation = Math.max(Math.min(cat.vy / 10, 1), -1);
+
+    // ground collision
+    const groundY = H - 48;
+    if(cat.y + cat.h/2 >= groundY){
+      cat.y = groundY - cat.h/2;
+      if(state === 'playing') { state = 'over'; best = Math.max(best, score); }
+    }
+
+    // pipe collision
+    for(let p of pipes){
+      // top pipe rect
+      if(collideRectCircle(p.x, 0, pipeWidth, p.top, cat.x, cat.y, cat.w/2)) { state = 'over'; }
+      // bottom pipe rect
+      const bottomY = p.top + gap;
+      if(collideRectCircle(p.x, bottomY, pipeWidth, H - bottomY - 48, cat.x, cat.y, cat.w/2)) { state = 'over'; }
+    }
+  }
+}
+
+function collideRectCircle(rx, ry, rw, rh, cx, cy, cr){
+  // find closest point on rect to circle
+  const closestX = clamp(cx, rx, rx+rw);
+  const closestY = clamp(cy, ry, ry+rh);
+  const dx = cx - closestX;
+  const dy = cy - closestY;
+  return (dx*dx + dy*dy) < (cr*cr);
+}
+
+function clamp(v,a,b){return Math.max(a,Math.min(b,v));}
+
+function draw(){
+  // background sky gradient already via CSS but draw parallax clouds
+  ctx.clearRect(0,0,W,H);
+
+  // sky band
+  const grd = ctx.createLinearGradient(0,0,0,H);
+  grd.addColorStop(0,'#9fe6ff');
+  grd.addColorStop(0.6,'#87CEEB');
+  ctx.fillStyle = grd;
+  ctx.fillRect(0,0,W,H);
+
+  // ground
+  ctx.fillStyle = '#2E8B57';
+  ctx.fillRect(0,H-48,W,48);
+  // ground pixel pattern
+  ctx.fillStyle = '#1f6b3f';
+  for(let i=0;i<W;i+=8) ctx.fillRect(i,H-12,4,6);
+
+  // pipes
+  for(let p of pipes){
+    // top
+    drawPipe(p.x, 0, pipeWidth, p.top);
+    // bottom
+    drawPipe(p.x, p.top + gap, pipeWidth, H - (p.top + gap) - 48);
+  }
+
+  // cat
+  ctx.save();
+  ctx.translate(cat.x, cat.y);
+  ctx.rotate(cat.rotation * 0.5);
+  drawCat(0,0,cat.w,cat.h, Math.floor(frames/6)%2);
+  ctx.restore();
+
+  // HUD
+  if(state === 'menu'){
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'center';
+    ctx.font = '12px "Press Start 2P"';
+    ctx.fillText('CLICK / TAP / SPACE — START', W/2, H/2 - 40);
+  }
+  if(state === 'over'){
+    ctx.fillStyle = '#fff';
+    ctx.textAlign = 'center';
+    ctx.font = '16px "Press Start 2P"';
+    ctx.fillText('GAME OVER', W/2, H/2 - 12);
+    ctx.font = '10px "Press Start 2P"';
+    ctx.fillText('SCORE: ' + score + '  BEST: ' + best, W/2, H/2 + 10);
+  }
+}
+
+function drawPipe(x,y,w,h){
+  ctx.fillStyle = '#2ca02c';
+  ctx.fillRect(x,y,w,h);
+  // add rim
+  ctx.fillStyle = '#1f7a1f';
+  ctx.fillRect(x-4,y,4,h);
+}
+
+function loop(){
+  update();
+  draw();
+  requestAnimationFrame(loop);
+}
+
+// input
+function flap(){
+  if(state === 'menu') { state = 'playing'; spawnPipe(); spawnPipe(); }
+  if(state === 'over') { reset(); state = 'playing'; spawnPipe(); spawnPipe(); return; }
+  cat.vy = cat.jump;
+}
+
+window.addEventListener('mousedown', (e)=>{ flap(); });
+window.addEventListener('touchstart', (e)=>{ e.preventDefault(); flap(); }, {passive:false});
+window.addEventListener('keydown', (e)=>{ if(e.code === 'Space') { e.preventDefault(); flap(); }});
+
+document.getElementById('restart').addEventListener('click', ()=>{ reset(); });
+
+// init
+reset(); loop();
+
+</script>
+</body>
+</html>
